@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.astro/
+.wrangler/
+.playwright-cli/
+.env
+.env.*
+!.env.example
+.dev.vars
+*.db
+*.db-*

@@ -1,0 +1,98 @@
+---
+import { Copy, Check, LockKeyhole, ArrowUpRight, Terminal, Radio } from '@lucide/astro';
+import '../styles/global.css';
+const origin = Astro.url.origin;
+const catchCommand = `curl -fsSL ${origin}/shame.sh | bash`;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="The office leaderboard for computers left unlocked." />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <title>SHAME. — Lock your screen.</title>
+  </head>
+  <body>
+    <main>
+      <nav aria-label="Site"><a class="wordmark" href="/">SHAME<span>.</span></a><span class="nav-note"><LockKeyhole size={15} /> A friendly reminder to lock your screen</span></nav>
+      <header>
+        <div class="eyebrow"><span class="status-dot"></span> THE OFFICE WALL OF SHAME</div>
+        <h1>Unlocked.<br /><span>Unfortunate.</span></h1>
+        <div class="header-bottom"><p>Good coworkers. Bad locking habits.</p><span class="live-label"><Radio size={14} /> LIVE LEADERBOARD</span></div>
+      </header>
+      <section class="scoreboard" aria-label="Shame leaderboard" aria-busy="true">
+        <div class="board-heading"><h2>Most time in shame</h2><span>ALL TIME <ArrowUpRight size={15} /></span></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th scope="col">RANK</th><th scope="col">COWORKER</th><th scope="col" class="numeric">CAUGHT</th><th scope="col" class="numeric">SHAME TIME</th></tr></thead>
+            <tbody id="leaderboard"></tbody>
+          </table>
+        </div>
+        <div id="board-state" class="board-state" role="status">Connecting to the shame board…</div>
+        <div class="board-footer"><span id="summary">—</span><span id="refresh-status">Checking for unlocked screens</span></div>
+      </section>
+      <footer><LockKeyhole size={16} /><span>⌃ ⌘ Q. Three keys. Zero shame.</span><span class="footer-right">macOS only / no passwords</span></footer>
+    </main>
+    <aside class="command-panel" aria-label="Terminal commands">
+      <div class="command-top"><span class="command-heading"><Terminal size={17} /> CAUGHT AN UNLOCKED MAC?</span></div>
+      <div class="command-line"><code id="command">{catchCommand}</code><button type="button" id="copy" class="copy-button" aria-label="Copy command" title="Copy command"><span class="copy-icon"><Copy size={17} /></span><span class="check-icon" hidden><Check size={17} /></span></button></div>
+      <div class="command-bottom"><span id="command-note">First run asks for a name. Press Enter when the owner returns.</span><a id="inspect" href="/shame.sh">Inspect script <ArrowUpRight size={13} /></a></div>
+      <span id="copy-status" class="sr-only" role="status"></span>
+    </aside>
+    <script>
+      type Person = { name: string; seconds: number; sessions: number; live: boolean };
+      const body = document.querySelector<HTMLTableSectionElement>('#leaderboard')!;
+      const state = document.querySelector<HTMLDivElement>('#board-state')!;
+      const format = (value: number) => {
+        const h = Math.floor(value / 3600), m = Math.floor(value % 3600 / 60), s = value % 60;
+        return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+      };
+      let loaded = false;
+      async function refresh() {
+        try {
+          const response = await fetch('/api/leaderboard', { cache: 'no-store' });
+          if (!response.ok) throw new Error('Unavailable');
+          const { people } = await response.json() as { people: Person[] };
+          const rows = people.map((person, index) => {
+            const row = document.createElement('tr');
+            const rank = row.insertCell(); rank.className = 'rank'; rank.textContent = String(index + 1).padStart(2, '0');
+            const name = row.insertCell(); name.className = 'person';
+            const label = document.createElement('span'); label.textContent = person.name; name.append(label);
+            if (person.live) { const badge = document.createElement('span'); badge.className = 'live-badge'; badge.textContent = 'LIVE'; name.append(badge); }
+            const count = row.insertCell(); count.className = 'numeric count'; count.textContent = String(person.sessions);
+            const time = row.insertCell(); time.className = 'numeric time'; time.textContent = format(person.seconds);
+            return row;
+          });
+          body.replaceChildren(...rows);
+          state.hidden = people.length > 0;
+          state.textContent = 'A clean slate. Nobody has been caught. Yet.';
+          document.querySelector('#summary')!.textContent = `${people.length} coworkers · ${people.reduce((n, p) => n + p.sessions, 0)} times caught`;
+          document.querySelector('#refresh-status')!.textContent = 'Updated just now';
+          loaded = true;
+        } catch {
+          if (!loaded) { state.hidden = false; state.textContent = 'The board is offline. Connect Turso to get things started.'; }
+          document.querySelector('#refresh-status')!.textContent = 'Connection lost · retrying';
+        } finally {
+          document.querySelector('.scoreboard')!.setAttribute('aria-busy', 'false');
+          window.setTimeout(() => { if (document.hidden) waitUntilVisible(); else void refresh(); }, 3000);
+        }
+      }
+      function waitUntilVisible() {
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh(); else waitUntilVisible(); }, { once: true });
+      }
+      void refresh();
+      const command = document.querySelector<HTMLElement>('#command')!;
+      const copy = document.querySelector<HTMLButtonElement>('#copy')!;
+      copy.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(command.textContent!);
+          copy.querySelector<HTMLElement>('.copy-icon')!.hidden = true;
+          copy.querySelector<HTMLElement>('.check-icon')!.hidden = false;
+          document.querySelector('#copy-status')!.textContent = 'Command copied';
+          window.setTimeout(() => { copy.querySelector<HTMLElement>('.copy-icon')!.hidden = false; copy.querySelector<HTMLElement>('.check-icon')!.hidden = true; }, 1500);
+        } catch { document.querySelector('#copy-status')!.textContent = 'Could not copy. Select the command to copy manually.'; }
+      });
+    </script>
+  </body>
+</html>

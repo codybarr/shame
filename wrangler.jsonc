@@ -1,0 +1,11 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "shame",
+  "account_id": "b54780184888d5e977d01ecddd87d4f0",
+  "routes": [{ "pattern": "shame.codybarr.dev", "custom_domain": true, "zone_name": "codybarr.dev" }],
+  "main": "@astrojs/cloudflare/entrypoints/server",
+  "compatibility_date": "2026-06-11",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": { "directory": "./dist", "binding": "ASSETS" },
+  "observability": { "enabled": true }
+}

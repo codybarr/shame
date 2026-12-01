@@ -37,7 +37,7 @@ const catchCommand = `curl -fsSL ${origin}/shame.sh | bash`;
     <aside class="command-panel" aria-label="Terminal commands">
       <div class="command-top"><span class="command-heading"><Terminal size={17} /> CAUGHT AN UNLOCKED MAC?</span></div>
       <div class="command-line"><code id="command">{catchCommand}</code><button type="button" id="copy" class="copy-button" aria-label="Copy command" title="Copy command"><span class="copy-icon"><Copy size={17} /></span><span class="check-icon" hidden><Check size={17} /></span></button></div>
-      <div class="command-bottom"><span id="command-note">First run asks for a name. Press Enter when the owner returns.</span><a id="inspect" href="/shame.sh">Inspect script <ArrowUpRight size={13} /></a></div>
+      <div class="command-bottom"><span id="command-note">Signs a challenge with the owner's SSH key. Press Enter when they return.</span><a id="inspect" href="/shame.sh">Inspect script <ArrowUpRight size={13} /></a></div>
       <span id="copy-status" class="sr-only" role="status"></span>
     </aside>
     <script>

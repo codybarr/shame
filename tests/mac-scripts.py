@@ -4,6 +4,7 @@ import platform
 import pty
 import select
 import signal
+import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -19,6 +20,10 @@ def run(script, home, answer, delay, expected_exit=0):
     if pid == 0:
         os.environ['HOME'] = str(home)
         os.environ['PATH'] = str(home / 'bin') + ':' + os.environ['PATH']
+        # Never fall back to the tester's real agent keys; only to the test's own agent.
+        os.environ.pop('SSH_AUTH_SOCK', None)
+        if 'SHAME_TEST_AGENT' in os.environ:
+            os.environ['SSH_AUTH_SOCK'] = os.environ['SHAME_TEST_AGENT']
         # Stdin is a file, not the terminal, just like curl | bash.
         input_fd = os.open(script, os.O_RDONLY)
         os.dup2(input_fd, 0)
@@ -62,12 +67,14 @@ with tempfile.TemporaryDirectory(prefix='shame-test-') as directory:
     home = Path(directory)
     (home / 'bin').mkdir()
     fake = home / 'bin/curl'
+    # Logs each URL and saves the signature shame.sh would send, so the test can verify it.
     fake.write_text('''#!/bin/bash
 printf '%s\\n' "${@: -1}" >> "$HOME/requests"
+for arg in "$@"; do
+  case "$arg" in signature@*) cp "${arg#signature@}" "$HOME/sent.sig" ;; email=*) printf '%s\\n' "${arg#email=}" > "$HOME/sent-email" ;; esac
+done
 case "${@: -1}" in
-  */register)
-    if [ -f "$HOME/fail-registration" ]; then printf 'Registration failed.\\n'; exit 22; fi
-    printf 'Registered.\\n' ;; 
+  */challenge) printf '%064d\\n' 7 ;;
   */start) printf '12345678-1234-4123-8123-123456789abc\\n' ;;
   */heartbeat) printf '1\\n' ;;
   */stop) printf 'Stopped.\\n' ;;
@@ -76,30 +83,47 @@ esac
     fake.chmod(0o700)
     script = home / 'shame.sh'
     script.write_text((ROOT / 'src/scripts/shame.sh').read_text().replace('__BASE_URL__', "'https://example.test'"))
-    device_file = home / '.config/lock-reminder/device-id'
-    failure = home / 'fail-registration'
-    failure.touch()
-    output = run(str(script), home, b'QA Coworker\n', .3, expected_exit=22)
-    assert 'Registration failed.' in output, output
-    assert not device_file.exists(), 'Failed registration must not leave a device file'
-    assert 'https://example.test/api/start' not in (home / 'requests').read_text()
-    failure.unlink()
-    output = run(str(script), home, b'QA Coworker\n\n', .3)
-    assert 'Your name on the shame board:' in output, output
+
+    output = run(str(script), home, b'\n', .3, expected_exit=1)
+    assert 'No SSH key found' in output, output
+    assert not (home / 'requests').exists(), 'No requests without a key'
+
+    (home / '.ssh').mkdir(mode=0o700)
+    key = home / '.ssh/id_ed25519'
+    subprocess.run(['ssh-keygen', '-q', '-N', '', '-t', 'ed25519', '-C', 'qa.coworker@example.test', '-f', str(key)], check=True)
+    output = run(str(script), home, b'\n', 1.3)
     assert 'Counted shame:' in output, output
     assert 'Timer stopped.' in output, output
-    device = device_file.read_text()
-    assert len(device.strip()) == 36
-    assert device_file.stat().st_mode & 0o777 == 0o600
-    output = run(str(script), home, b'\n', 2.3)
-    assert 'Your name on the shame board:' not in output, output
-    assert 'Counted shame:' in output, output
-    assert 'Timer stopped.' in output, output
-    assert device_file.read_text() == device
+    assert (home / 'sent-email').read_text().strip() == 'qa.coworker@example.test'
+    allowed = home / 'allowed_signers'
+    allowed.write_text('qa ' + (home / '.ssh/id_ed25519.pub').read_text())
+    subprocess.run(['ssh-keygen', '-Y', 'verify', '-f', str(allowed), '-I', 'qa', '-n', 'lightcast-shame', '-s', str(home / 'sent.sig')],
+                   input=b'0' * 63 + b'7', check=True, capture_output=True)
+    assert not list(home.glob('.config/lock-reminder/*')), 'No local credential file is written'
+
     requests = (home / 'requests').read_text().splitlines()
-    assert requests.count('https://example.test/api/register') == 2  # Failed attempt + successful first run.
-    assert requests.count('https://example.test/api/start') == 2
-    assert requests.count('https://example.test/api/heartbeat') >= 3
-    assert requests.count('https://example.test/api/stop') == 2
+    assert requests[:2] == ['https://example.test/api/challenge', 'https://example.test/api/start'], requests
+    assert requests.count('https://example.test/api/heartbeat') >= 1
     assert requests[-1] == 'https://example.test/api/stop'
-    print('First-run registration, failure recovery, repeat runs, heartbeat loop, Enter, and cleanup passed.')
+
+    # Agent-only keys (no files in ~/.ssh) sign through ssh-agent.
+    (home / 'sent.sig').unlink()
+    agent_key = home / 'agent_key'
+    key.rename(agent_key)
+    (home / '.ssh/id_ed25519.pub').rename(home / 'agent_key.pub')
+    socket = home / 'agent.sock'
+    agent = subprocess.Popen(['ssh-agent', '-D', '-a', str(socket)], stdout=subprocess.DEVNULL)
+    try:
+        for _ in range(50):
+            if socket.exists():
+                break
+            time.sleep(.1)
+        subprocess.run(['ssh-add', '-q', str(agent_key)], env={**os.environ, 'SSH_AUTH_SOCK': str(socket)}, check=True)
+        os.environ['SHAME_TEST_AGENT'] = str(socket)
+        output = run(str(script), home, b'\n', 1.3)
+        assert 'Counted shame:' in output, output
+        subprocess.run(['ssh-keygen', '-Y', 'verify', '-f', str(allowed), '-I', 'qa', '-n', 'lightcast-shame', '-s', str(home / 'sent.sig')],
+                       input=b'0' * 63 + b'7', check=True, capture_output=True)
+    finally:
+        agent.terminate()
+    print('Missing key, file and agent signing, signature validity, heartbeat loop, Enter, and cleanup passed.')
